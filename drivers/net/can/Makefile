@@ -9,6 +9,7 @@ obj-$(CONFIG_CAN_SLCAN)		+= slcan/
 
 obj-y				+= dev/
 obj-y				+= esd/
+obj-y				+= ht45b33x5/
 obj-y				+= rcar/
 obj-y				+= rockchip/
 obj-y				+= spi/
