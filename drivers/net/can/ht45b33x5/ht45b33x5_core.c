@@ -146,50 +146,6 @@ static void ht45b33x5_hw_tx(struct device *dev, const struct can_frame *frame)
 	regmap_write(priv->map, IF1CREQL, 0x01);
 }
 
-//static void ht45b33x5_hw_tx2(struct device *dev, const struct can_frame *frame)
-//{
-//	struct ht45b33x5_priv *priv = dev_get_drvdata(dev);
-//	u32 id = frame->can_id;
-//
-//	u8 arb_buf[4] = { 0 };
-//	u8 data_buf[8] = { 0 };
-//
-//	if (id & CAN_EFF_FLAG) {
-//		/* Extended ID (29-bit) */
-//		id &= CAN_EFF_MASK;
-//
-//		arb_buf[0] = id & 0xFF;
-//		arb_buf[1] = (id >> 8) & 0xFF;
-//		arb_buf[2] = (id >> 16) & 0xFF;
-//		arb_buf[3] = ((id >> 24) & 0x1F) | IF1ARB2H_XTD1;
-//	} else {
-//		/* Standard ID (11-bit) */
-//		id &= CAN_SFF_MASK;
-//
-//		arb_buf[0] = 0x00;
-//		arb_buf[1] = 0x00;
-//		arb_buf[2] = (id << 2) & 0xFF;
-//		arb_buf[3] = ((id >> 6) & 0x1F);
-//	}
-//	arb_buf[3] |= IF1ARB2H_DIR1;
-//
-//	regmap_raw_write(priv->map, IF1ARB1L, arb_buf, sizeof(arb_buf));
-//
-//	memcpy(data_buf, frame->data, frame->len);
-//	regmap_raw_write(priv->map, IF1DTA1L, data_buf, sizeof(data_buf));
-//
-//	regmap_write(priv->map, IF1MCTRH, IF1MCTRH_TX1IEN | IF1MCTRH_T1REQ);
-//	regmap_write(priv->map, IF1MCTRL, (frame->len & 0xF) | IF1MCTRL_EOB1);
-//
-//	regmap_write(priv->map, IF1ARB2H, arb_buf[3] | IF1ARB2H_MSG1VA);
-//
-//	regmap_write(priv->map, IF1CMSKL,
-//		     IF1CMSKL_TD1DIR | IF1CMSKL_ARB1 | IF1CMSKL_CTRL1 |
-//			     IF1CMSKL_DATA1A | IF1CMSKL_DATA1B);
-//
-//	regmap_write(priv->map, IF1CREQL, 0x01);
-//}
-
 static void ht45b33x5_hw_rx_frame(struct device *dev, struct can_frame *cf)
 {
 	struct ht45b33x5_priv *priv = dev_get_drvdata(dev);
@@ -221,7 +177,6 @@ static void ht45b33x5_hw_rx(struct device *dev, u8 obj)
 	struct ht45b33x5_priv *priv = dev_get_drvdata(dev);
 	struct sk_buff *skb;
 	struct can_frame *cf;
-	//u32 busy;
 
 	regmap_write(priv->map, IF2CMSKL,
 		     IF2CMSKL_MASK2 | IF2CMSKL_ARB2 | IF2CMSKL_CTRL2 |
@@ -229,9 +184,6 @@ static void ht45b33x5_hw_rx(struct device *dev, u8 obj)
 			     IF2CMSKL_DATA2B | IF2CMSKL_CINTPND2);
 
 	regmap_write(priv->map, IF2CREQL, obj);
-
-	//regmap_read_poll_timeout_atomic(priv->map, IF2CREQH, busy,
-	//				!(busy & IF2CREQL_BUSY2), 1, 100);
 
 	skb = alloc_can_skb(priv->net, &cf);
 	if (!skb) {
@@ -451,14 +403,16 @@ static int ht45b33x5_setup(struct net_device *net)
 	regmap_update_bits(priv->map, CTRLRL, CTRLRL_CCE | CTRLRL_INIT,
 			   CTRLRL_CCE | CTRLRL_INIT);
 
+	/* Set bitrate. */
 	ht45b33x5_do_set_bittiming(net);
 
+	/* All Message Object Set Not Valid. */
 	ht45b33x5_set_unused_msg(net);
 
 	/* Exit Initial Mode. */
 	regmap_update_bits(priv->map, CTRLRL, CTRLRL_CCE | CTRLRL_INIT, 0x00);
 
-	/* Enable Error/Module Interrupts */
+	/* Enable Error/Status/Module Interrupts */
 	regmap_update_bits(priv->map, CTRLRL,
 			   CTRLRL_CANIE | CTRLRL_SIE | CTRLRL_EIE,
 			   CTRLRL_CANIE | CTRLRL_SIE | CTRLRL_EIE);
@@ -526,7 +480,7 @@ static int ht45b33x5_stop(struct net_device *net)
 
 	mutex_lock(&priv->lock);
 
-	/* Disable Error/Module Interrupts */
+	/* Disable Error/Status/Module Interrupts */
 	regmap_update_bits(priv->map, CTRLRL,
 			   CTRLRL_CANIE | CTRLRL_SIE | CTRLRL_EIE, 0x00);
 
