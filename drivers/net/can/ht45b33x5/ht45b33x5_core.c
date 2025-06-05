@@ -564,31 +564,25 @@ static irqreturn_t ht45b33x5_can_ist(int irq, void *dev_id)
 	struct ht45b33x5_priv *priv = dev_id;
 	struct net_device *net = priv->net;
 
+	enum can_state new_state;
+	u32 rx_pending, tec, rec, stat;
+	u8 ip[4], ec[2];
+
 	mutex_lock(&priv->lock);
+
+	regmap_bulk_read(priv->map, INTPND1L, ip, 4);
+	rx_pending = (ip[0] & 0xFE) | (ip[1] << 8) | (ip[2] << 16) |
+		     (ip[3] << 24);
+
 	while (!priv->force_quit) {
-		enum can_state new_state;
-		u32 pending, tec, rec, lec, nd1l;
-		u8 nd[4], ip[4];
-
-		regmap_bulk_read(priv->map, NEWDT1L, nd, 4);
-		regmap_bulk_read(priv->map, INTPND1L, ip, 4);
-
-		pending = (nd[0] | ip[0]) | ((nd[1] | ip[1]) << 8) |
-			  ((nd[2] | ip[2]) << 16) | ((nd[3] | ip[3]) << 24);
-		pending &= ~1u;
-
-		pending = nd[0] | (nd[1] << 8) | (nd[2] << 16) | (nd[3] << 24);
-		pending &= ~1u;
-
-		while (pending) {
-			ht45b33x5_hw_rx(priv->dev, __ffs(pending) + 1);
-			pending &= pending - 1;
+		while (rx_pending) {
+			ht45b33x5_hw_rx(priv->dev, __ffs(rx_pending) + 1);
+			rx_pending &= rx_pending - 1;
 		}
 
-		regmap_read(priv->map, ERRCNTL, &tec);
-		regmap_read(priv->map, ERRCNTH, &rec);
-		regmap_read(priv->map, STATRL, &lec);
-		lec &= 0x07;
+		regmap_bulk_read(priv->map, ERRCNTL, ec, 2);
+		tec = ec[0];
+		rec = ec[1];
 
 		if (tec >= 255)
 			new_state = CAN_STATE_BUS_OFF;
@@ -599,7 +593,33 @@ static irqreturn_t ht45b33x5_can_ist(int irq, void *dev_id)
 		else
 			new_state = CAN_STATE_ERROR_ACTIVE;
 
-		if ((lec != 0x7) &&
+		if (new_state != priv->can.state) {
+			struct sk_buff *skb;
+			struct can_frame *cf;
+
+			enum can_state txs = tec >= rec ? new_state : 0;
+			enum can_state rxs = tec <= rec ? new_state : 0;
+
+			skb = alloc_can_err_skb(net, &cf);
+			if (skb) {
+				can_change_state(net, cf, txs, rxs);
+				cf->can_id |= CAN_ERR_CNT;
+				cf->data[6] = tec;
+				cf->data[7] = rec;
+				netif_rx(skb);
+			}
+
+			if (new_state == CAN_STATE_BUS_OFF) {
+				priv->force_quit = true;
+				can_bus_off(net);
+				break;
+			}
+		}
+
+		regmap_read(priv->map, STATRL, &stat);
+		stat &= 0x07;
+
+		if ((stat != 0x7) &&
 		    (priv->can.ctrlmode & CAN_CTRLMODE_BERR_REPORTING)) {
 			struct sk_buff *skb;
 			struct can_frame *cf;
@@ -608,7 +628,7 @@ static irqreturn_t ht45b33x5_can_ist(int irq, void *dev_id)
 			if (skb) {
 				priv->can.can_stats.bus_error++;
 				cf->can_id |= CAN_ERR_PROT | CAN_ERR_BUSERROR;
-				switch (lec) {
+				switch (stat) {
 				case 0x1:
 					cf->data[2] |= CAN_ERR_PROT_STUFF;
 					net->stats.rx_errors++;
@@ -643,52 +663,24 @@ static irqreturn_t ht45b33x5_can_ist(int irq, void *dev_id)
 			}
 		}
 
-		if (new_state != priv->can.state) {
-			struct sk_buff *skb;
-			struct can_frame *cf;
+		if (ip[0] & 0x01) {
+			regmap_write(priv->map, IF1CMSKL, IF1CMSKL_CINTPND1);
+			regmap_write(priv->map, IF1CREQL, 0x01);
 
-			enum can_state txs = tec >= rec ? new_state : 0;
-			enum can_state rxs = tec <= rec ? new_state : 0;
-
-			skb = alloc_can_err_skb(net, &cf);
-			if (skb) {
-				can_change_state(net, cf, txs, rxs);
-				cf->can_id |= CAN_ERR_CNT;
-				cf->data[6] = tec;
-				cf->data[7] = rec;
-				netif_rx(skb);
-			}
-
-			if (new_state == CAN_STATE_BUS_OFF) {
-				priv->force_quit = true;
-				can_bus_off(net);
-				break;
-			}
-		}
-
-		if (priv->tx_busy) {
-			u32 busy;
-
-			regmap_read(priv->map, IF1CREQH, &busy);
-			if (!(busy & IF1CREQH_BUSY1)) {
+			if (priv->tx_busy) {
 				net->stats.tx_packets++;
 				net->stats.tx_bytes +=
 					can_get_echo_skb(net, 0, NULL);
 				priv->tx_busy = false;
 				netif_wake_queue(net);
-
-				regmap_write(priv->map, IF1CMSKL,
-					     IF1CMSKL_CINTPND1);
-				regmap_write(priv->map, IF1CREQL, 0x01);
-
-				//regmap_read_poll_timeout_atomic(
-				//	priv->map, IF1CREQH, busy,
-				//	!(busy & IF1CREQH_BUSY1), 1, 100);
 			}
 		}
 
-		regmap_read(priv->map, NEWDT1L, &nd1l);
-		if (!nd1l && !priv->tx_busy)
+		regmap_bulk_read(priv->map, INTPND1L, ip, 4);
+		rx_pending = (ip[0] & 0xFE) | (ip[1] << 8) | (ip[2] << 16) |
+			     (ip[3] << 24);
+
+		if (!(ip[0] & 0x01) && !rx_pending)
 			break;
 	}
 
