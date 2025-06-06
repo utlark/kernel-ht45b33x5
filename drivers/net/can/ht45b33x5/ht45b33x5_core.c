@@ -300,7 +300,7 @@ static int ht45b33x5_set_normal_mode(struct device *dev)
 	} else if (priv->can.ctrlmode & CAN_CTRLMODE_LISTENONLY) {
 		regmap_update_bits(priv->map, CTRLRL, CTRLRL_TEST, CTRLRL_TEST);
 
-		regmap_update_bits(priv->map, TESTRL, TESTRL_LBACK,
+		regmap_update_bits(priv->map, TESTRL, TESTRL_SILENT,
 				   TESTRL_SILENT);
 	} else {
 		regmap_write(priv->map, TESTRL, 0x00);
