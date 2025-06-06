@@ -5,9 +5,6 @@
  * Copyright (C) 2025 Yuriy Zubkov <utlark@ya.ru>
  */
 
-#include "linux/stddef.h"
-#include <linux/module.h>
-#include <linux/of.h>
 #include <linux/regmap.h>
 #include <linux/spi/spi.h>
 
@@ -68,7 +65,7 @@ static int ht45b33x5_spi_read(void *context, const void *reg_buf,
 		if (rx_buf[3] == 0xFE)
 			return -EBUSY;
 
-		for (size_t i = 0; i < val_size; i++)
+		for (u8 i = 0; i < val_size; i++)
 			crc ^= rx_buf[4 + i];
 
 		if (crc != rx_buf[4 + val_size])
@@ -109,7 +106,7 @@ static int ht45b33x5_spi_write(void *context, const void *data, size_t count)
 		tx_buf[1] = reg;
 		tx_buf[2] = tx_buf[0] ^ tx_buf[1];
 
-		for (size_t i = 0; i < data_len; i++)
+		for (u8 i = 0; i < data_len; i++)
 			crc ^= data_buf[1 + i];
 
 		memcpy(tx_buf + 3, data_buf + 1, data_len);

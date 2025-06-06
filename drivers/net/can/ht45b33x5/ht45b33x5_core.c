@@ -25,33 +25,11 @@
  * Copyright 2007
  */
 
-#include <linux/bitfield.h>
-#include <linux/can/core.h>
 #include <linux/can/dev.h>
 #include <linux/clk.h>
-#include <linux/completion.h>
-#include <linux/delay.h>
-#include <linux/device.h>
-#include <linux/ethtool.h>
-#include <linux/freezer.h>
-#include <linux/gpio.h>
-#include <linux/gpio/driver.h>
-#include <linux/interrupt.h>
-#include <linux/io.h>
-#include <linux/iopoll.h>
-#include <linux/kernel.h>
-#include <linux/module.h>
-#include <linux/netdevice.h>
-#include <linux/platform_device.h>
-#include <linux/property.h>
-#include <linux/regulator/consumer.h>
-#include <linux/slab.h>
-#include <linux/spi/spi.h>
-#include <linux/uaccess.h>
-
-#include <linux/bits.h>
-#include <linux/regmap.h>
 #include <linux/of_irq.h>
+#include <linux/regmap.h>
+#include <linux/regulator/consumer.h>
 
 #include "ht45b33x5.h"
 
@@ -120,7 +98,7 @@ static void ht45b33x5_hw_tx(struct device *dev, const struct can_frame *frame)
 	if (id & CAN_EFF_FLAG) {
 		id &= CAN_EFF_MASK;
 
-		buf[0] = id & 0xFF;
+		buf[0] = id;
 		buf[1] = id >> 8;
 		buf[2] = id >> 16;
 		buf[3] = (id >> 24) | IF1ARB2H_XTD1;
@@ -128,11 +106,11 @@ static void ht45b33x5_hw_tx(struct device *dev, const struct can_frame *frame)
 		id &= CAN_SFF_MASK;
 
 		buf[2] = id << 2;
-		buf[3] = (id >> 6);
+		buf[3] = id >> 6;
 	}
 
 	buf[3] |= IF1ARB2H_DIR1 | IF1ARB2H_MSG1VA;
-	buf[4] = (frame->len & 0xF) | IF1MCTRL_EOB1;
+	buf[4] = (frame->len & 0x0F) | IF1MCTRL_EOB1;
 	buf[5] = IF1MCTRH_TX1IEN | IF1MCTRH_T1REQ;
 
 	memcpy(&buf[6], frame->data, frame->len);
@@ -160,7 +138,7 @@ static void ht45b33x5_hw_rx_frame(struct device *dev, struct can_frame *cf)
 	if (raw[3] & IF2ARB2H_XTD2)
 		cf->can_id = (arb & 0x1FFFFFFF) | CAN_EFF_FLAG;
 	else
-		cf->can_id = ((arb >> 18) & CAN_SFF_MASK);
+		cf->can_id = (arb >> 18) & CAN_SFF_MASK;
 
 	if (raw[3] & IF2ARB2H_DIR2)
 		cf->can_id |= CAN_RTR_FLAG;
@@ -275,15 +253,14 @@ static int ht45b33x5_get_berr_counter(const struct net_device *net,
 				      struct can_berr_counter *bec)
 {
 	struct ht45b33x5_priv *priv = netdev_priv(net);
-	u32 txerr, rxerr = 0;
+	u8 err[2];
 
 	mutex_lock(&priv->lock);
-	regmap_read(priv->map, ERRCNTL, &txerr);
-	regmap_read(priv->map, ERRCNTH, &rxerr);
-
-	bec->txerr = txerr;
-	bec->rxerr = rxerr & 0x7F;
+	regmap_bulk_read(priv->map, ERRCNTL, err, sizeof(err));
 	mutex_unlock(&priv->lock);
+
+	bec->txerr = err[0];
+	bec->rxerr = err[1] & 0x7F;
 
 	return 0;
 }
@@ -316,24 +293,19 @@ static int ht45b33x5_do_set_bittiming(struct net_device *net)
 {
 	struct ht45b33x5_priv *priv = netdev_priv(net);
 	struct can_bittiming *bt = &priv->can.bittiming;
-	u32 btrl, btrh, brpe;
+	u8 btr[2], brpe[1];
 
-	regmap_write(priv->map, BTRL,
-		     ((bt->sjw - 1) << BTRL_SJW_SHIFT) |
-			     ((bt->brp - 1) << BTRL_BRP_SHIFT));
+	btr[0] = ((bt->sjw - 1) << BTRL_SJW_SHIFT) |
+		 ((bt->brp - 1) << BTRL_BRP_SHIFT);
+	btr[1] = ((bt->phase_seg2 - 1) << BTRH_TSEG2_SHIFT) |
+		 ((bt->prop_seg + bt->phase_seg1 - 1) << BTRH_TSEG1_SHIFT);
+	brpe[0] = (bt->brp - 1) >> 6;
 
-	regmap_write(priv->map, BTRH,
-		     ((bt->phase_seg2 - 1) << BTRH_TSEG2_SHIFT) |
-			     ((bt->prop_seg + bt->phase_seg1 - 1)
-			      << BTRH_TSEG1_SHIFT));
+	regmap_raw_write(priv->map, BTRL, btr, sizeof(btr));
+	regmap_raw_write(priv->map, BRPERL, brpe, sizeof(brpe));
 
-	regmap_write(priv->map, BRPERL, (bt->brp - 1) >> 6);
-
-	regmap_read(priv->map, BTRL, &btrl);
-	regmap_read(priv->map, BTRH, &btrh);
-	regmap_read(priv->map, BRPERL, &brpe);
-
-	dev_dbg(priv->dev, "BT: 0x%02x 0x%02x 0x%02x\n", btrl, btrh, brpe);
+	dev_dbg(priv->dev, "BT: 0x%02x 0x%02x 0x%02x\n", btr[0], btr[1],
+		brpe[0]);
 
 	return 0;
 }
@@ -344,8 +316,7 @@ static int ht45b33x5_set_unused_msg(struct net_device *net)
 	u32 reg;
 
 	for (u8 n = 1; n <= MSGOBJ_NUMBER; n++) {
-		regmap_update_bits(priv->map, IF1ARB2H, IF1ARB2H_MSG1VA, 0x00);
-
+		regmap_write(priv->map, IF1ARB2H, 0x00);
 		regmap_write(priv->map, IF1CREQL, n);
 
 		reg = 0;
@@ -359,35 +330,24 @@ static int ht45b33x5_set_unused_msg(struct net_device *net)
 static int ht45b33x5_setup_rx_fifo(struct net_device *net)
 {
 	struct ht45b33x5_priv *priv = netdev_priv(net);
+	u8 buf[10] = { 0 };
 	u32 reg;
 
-	regmap_write(priv->map, IF2MSK1L, 0x00);
-	regmap_write(priv->map, IF2MSK1H, 0x00);
-	regmap_write(priv->map, IF2MSK2L, 0x00);
-	regmap_write(priv->map, IF2MSK2H, IF2MSK2H_MDIR2);
+	buf[3] = IF2MSK2H_MDIR2;
+	buf[7] = IF2ARB2H_MSG2VA;
+	buf[9] = IF2MCTRH_RX2IEN | IF2MCTRH_UMASK2;
 
-	regmap_write(priv->map, IF2ARB1L, 0x00);
-	regmap_write(priv->map, IF2ARB1H, 0x00);
-	regmap_write(priv->map, IF2ARB2L, 0x00);
+	for (u8 n = 1; n <= MSGOBJ_NUMBER - TX_ECHO_SKB_MAX; n++) {
+		if (n == MSGOBJ_NUMBER - TX_ECHO_SKB_MAX)
+			buf[8] = IF2MCTRL_EOB2;
 
-	for (int n = 0; n < MSGOBJ_NUMBER - TX_ECHO_SKB_MAX; n++) {
-		if (n == MSGOBJ_NUMBER - TX_ECHO_SKB_MAX - 1)
-			regmap_write(priv->map, IF2MCTRL, IF2MCTRL_EOB2);
-		else
-			regmap_update_bits(priv->map, IF2MCTRL, IF2MCTRL_EOB2,
-					   0x00);
-
-		regmap_write(priv->map, IF2MCTRH,
-			     IF2MCTRH_RX2IEN | IF2MCTRH_UMASK2);
-
-		regmap_update_bits(priv->map, IF2ARB2H, IF2ARB2H_MSG2VA,
-				   IF2ARB2H_MSG2VA);
+		regmap_raw_write(priv->map, IF2MSK1L, buf, sizeof(buf));
 
 		regmap_write(priv->map, IF2CMSKL,
 			     IF2CMSKL_TD2DIR | IF2CMSKL_MASK2 | IF2CMSKL_ARB2 |
 				     IF2CMSKL_CTRL2 | IF2CMSKL_CINTPND2);
 
-		regmap_write(priv->map, IF2CREQL, n + 1 + TX_ECHO_SKB_MAX);
+		regmap_write(priv->map, IF2CREQL, n + TX_ECHO_SKB_MAX);
 
 		reg = 0;
 		regmap_read_poll_timeout(priv->map, IF2CREQH, reg,
@@ -441,15 +401,12 @@ static int ht45b33x5_hw_reset(struct device *dev)
 	struct ht45b33x5_priv *priv = dev_get_drvdata(dev);
 	u32 value;
 
-	/* Wait for oscillator startup timer after power up */
 	mdelay(OST_DELAY_MS);
 
 	regmap_write(priv->map, INSTRUCTION_RESET, 0x00);
 
-	/* Wait for oscillator startup timer after reset */
 	mdelay(OST_DELAY_MS);
 
-	/* Wait for reset to finish */
 	return regmap_read_poll_timeout(priv->map, CRHH, value,
 					value == CAN_HXT_READY,
 					OST_DELAY_MS * 1000, USEC_PER_SEC);
@@ -795,7 +752,7 @@ int ht45b33x5_core_probe(struct regmap *map, const char *name)
 		return -ERANGE;
 
 	/* Allocate can/net device */
-	net = alloc_candev(sizeof(struct ht45b33x5_priv), 1);
+	net = alloc_candev(sizeof(struct ht45b33x5_priv), TX_ECHO_SKB_MAX);
 	if (!net)
 		return -ENOMEM;
 
