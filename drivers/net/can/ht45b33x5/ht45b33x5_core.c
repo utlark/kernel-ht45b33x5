@@ -570,12 +570,12 @@ static irqreturn_t ht45b33x5_can_ist(int irq, void *dev_id)
 	struct net_device *net = priv->net;
 
 	enum can_state new_state;
-	u32 rx_pending, tec, rec, stat;
-	u8 ip[4], ec[2];
+	u32 rx_pending, stat, lec;
+	u8 ip[4], err[2];
 
 	mutex_lock(&priv->lock);
 
-	regmap_bulk_read(priv->map, INTPND1L, ip, 4);
+	regmap_bulk_read(priv->map, INTPND1L, ip, sizeof(ip));
 	rx_pending = (ip[0] & 0xFE) | (ip[1] << 8) | (ip[2] << 16) |
 		     (ip[3] << 24);
 
@@ -585,16 +585,18 @@ static irqreturn_t ht45b33x5_can_ist(int irq, void *dev_id)
 			rx_pending &= rx_pending - 1;
 		}
 
-		regmap_bulk_read(priv->map, ERRCNTL, ec, 2);
-		tec = ec[0];
-		rec = ec[1];
+		regmap_read(priv->map, STATRL, &stat);
+		lec = stat & (STATRL_LEC0 | STATRL_LEC1 | STATRL_LEC2);
 
-		if (tec >= 255)
+		regmap_bulk_read(priv->map, ERRCNTL, err, sizeof(err));
+		err[1] &= 0x7F;
+
+		if (stat & STATRL_BOFF)
 			new_state = CAN_STATE_BUS_OFF;
-		else if (tec >= 128 || rec >= 128)
-			new_state = CAN_STATE_ERROR_PASSIVE;
-		else if (tec >= 96 || rec >= 96)
+		else if (stat & STATRL_EWARN)
 			new_state = CAN_STATE_ERROR_WARNING;
+		else if (stat & STATRL_EPASS)
+			new_state = CAN_STATE_ERROR_PASSIVE;
 		else
 			new_state = CAN_STATE_ERROR_ACTIVE;
 
@@ -602,15 +604,15 @@ static irqreturn_t ht45b33x5_can_ist(int irq, void *dev_id)
 			struct sk_buff *skb;
 			struct can_frame *cf;
 
-			enum can_state txs = tec >= rec ? new_state : 0;
-			enum can_state rxs = tec <= rec ? new_state : 0;
+			enum can_state txs = err[0] >= err[1] ? new_state : 0;
+			enum can_state rxs = err[0] <= err[1] ? new_state : 0;
 
 			skb = alloc_can_err_skb(net, &cf);
 			if (skb) {
 				can_change_state(net, cf, txs, rxs);
 				cf->can_id |= CAN_ERR_CNT;
-				cf->data[6] = tec;
-				cf->data[7] = rec;
+				cf->data[6] = err[0]; /* TEC */
+				cf->data[7] = err[1]; /* REC */
 				netif_rx(skb);
 			}
 
@@ -621,10 +623,7 @@ static irqreturn_t ht45b33x5_can_ist(int irq, void *dev_id)
 			}
 		}
 
-		regmap_read(priv->map, STATRL, &stat);
-		stat &= 0x07;
-
-		if ((stat != 0x7) &&
+		if (lec != 0x00 && lec != 0x07 &&
 		    (priv->can.ctrlmode & CAN_CTRLMODE_BERR_REPORTING)) {
 			struct sk_buff *skb;
 			struct can_frame *cf;
@@ -633,28 +632,25 @@ static irqreturn_t ht45b33x5_can_ist(int irq, void *dev_id)
 			if (skb) {
 				priv->can.can_stats.bus_error++;
 				cf->can_id |= CAN_ERR_PROT | CAN_ERR_BUSERROR;
-				switch (stat) {
-				case 0x1:
+				switch (lec) {
+				case 0x01:
 					cf->data[2] |= CAN_ERR_PROT_STUFF;
 					net->stats.rx_errors++;
 					break;
-				case 0x2:
+				case 0x02:
 					cf->data[2] |= CAN_ERR_PROT_FORM;
 					net->stats.tx_errors++;
 					break;
-				case 0x3:
+				case 0x03:
 					cf->data[3] |= CAN_ERR_PROT_LOC_ACK;
 					net->stats.tx_errors++;
 					break;
-				case 0x4:
+				case 0x04:
+				case 0x05:
 					cf->data[2] |= CAN_ERR_PROT_BIT;
 					net->stats.tx_errors++;
 					break;
-				case 0x5:
-					cf->data[2] |= CAN_ERR_PROT_BIT;
-					net->stats.tx_errors++;
-					break;
-				case 0x6:
+				case 0x06:
 					cf->data[3] |= CAN_ERR_PROT_LOC_CRC_SEQ;
 					net->stats.rx_errors++;
 					break;
@@ -662,8 +658,8 @@ static irqreturn_t ht45b33x5_can_ist(int irq, void *dev_id)
 					break;
 				}
 				netdev_dbg(priv->net, "Bus Error\n");
-				cf->data[6] = tec;
-				cf->data[7] = rec;
+				cf->data[6] = err[0];
+				cf->data[7] = err[1];
 				netif_rx(skb);
 			}
 		}
@@ -681,7 +677,7 @@ static irqreturn_t ht45b33x5_can_ist(int irq, void *dev_id)
 			}
 		}
 
-		regmap_bulk_read(priv->map, INTPND1L, ip, 4);
+		regmap_bulk_read(priv->map, INTPND1L, ip, sizeof(ip));
 		rx_pending = (ip[0] & 0xFE) | (ip[1] << 8) | (ip[2] << 16) |
 			     (ip[3] << 24);
 
