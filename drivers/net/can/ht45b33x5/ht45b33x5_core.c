@@ -820,9 +820,9 @@ int ht45b33x5_core_probe(struct regmap *map, const char *name)
 	priv->can.do_set_mode = ht45b33x5_do_set_mode;
 	priv->can.do_get_berr_counter = ht45b33x5_get_berr_counter;
 	priv->can.clock.freq = freq;
-	priv->can.ctrlmode_supported =
-		CAN_CTRLMODE_3_SAMPLES | CAN_CTRLMODE_LOOPBACK |
-		CAN_CTRLMODE_LISTENONLY | CAN_CTRLMODE_BERR_REPORTING;
+	priv->can.ctrlmode_supported = CAN_CTRLMODE_LOOPBACK |
+				       CAN_CTRLMODE_LISTENONLY |
+				       CAN_CTRLMODE_BERR_REPORTING;
 
 	priv->model =
 		(enum ht45b33x5_model)(uintptr_t)of_device_get_match_data(dev);
