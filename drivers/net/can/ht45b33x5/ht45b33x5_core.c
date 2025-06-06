@@ -177,6 +177,7 @@ static void ht45b33x5_hw_rx(struct device *dev, u8 obj)
 	struct ht45b33x5_priv *priv = dev_get_drvdata(dev);
 	struct sk_buff *skb;
 	struct can_frame *cf;
+	u32 reg;
 
 	regmap_write(priv->map, IF2CMSKL,
 		     IF2CMSKL_MASK2 | IF2CMSKL_ARB2 | IF2CMSKL_CTRL2 |
@@ -184,6 +185,10 @@ static void ht45b33x5_hw_rx(struct device *dev, u8 obj)
 			     IF2CMSKL_DATA2B | IF2CMSKL_CINTPND2);
 
 	regmap_write(priv->map, IF2CREQL, obj);
+
+	regmap_read_poll_timeout(priv->map, IF2CREQH, reg,
+				 !(reg & IF2CREQH_BUSY2), OST_DELAY_MS * 1000,
+				 USEC_PER_SEC);
 
 	skb = alloc_can_skb(priv->net, &cf);
 	if (!skb) {

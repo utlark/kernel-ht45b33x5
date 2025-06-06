@@ -133,7 +133,7 @@
 #define 	IF2CREQL_MSG2N5		(1 << 5)
 
 #define IF2CREQH 	0x41
-#define 	IF2CREQL_BUSY2		(1 << 7)
+#define 	IF2CREQH_BUSY2		(1 << 7)
 
 #define IF2CMSKL	0x42
 #define 	IF2CMSKL_DATA2B		(1 << 0)
