@@ -10,85 +10,137 @@
 
 #include "ht45b33x5.h"
 
+#define MAX_DATA_LEN 31
+
 static int ht45b33x5_i2c_read(void *context, const void *reg_buf,
 			      size_t reg_size, void *val_buf, size_t val_size)
 {
 	struct i2c_client *i2c = context;
-	const u8 *reg = reg_buf;
-	u8 *val = val_buf;
+	const u8 *buf = reg_buf;
+	const u8 reg = buf[0];
+	u8 *value = val_buf;
 	int ret;
 
-	u8 control = (0b101 << 5) | (val_size & 0x1F);
-	u8 address = *reg;
-	u8 control_checksum = control ^ address;
-	u8 tx_buf[3] = { control, address, control_checksum };
-	u8 rx_buf[1 + 31 + 1];
+	if (val_size < 1 || val_size > MAX_DATA_LEN)
+		return -EINVAL;
 
-	struct i2c_msg msgs[2] = {
-		{
-			.addr = i2c->addr,
-			.flags = 0, // Запись
-			.len = 3,
-			.buf = tx_buf,
-		},
-		{
-			.addr = i2c->addr,
-			.flags = I2C_M_RD,
-			.len = 1 + val_size + 1,
-			.buf = rx_buf,
-		},
-	};
+	if (reg == INSTRUCTION_READ_STATUS) {
+		u8 tx_buf[1] = { ((reg << 4) & 0xF0) };
+		u8 rx_buf[1] = { 0x00 };
 
-	ret = i2c_transfer(i2c->adapter, msgs, 2);
-	if (ret < 0)
-		return ret;
+		struct i2c_msg msgs[2] = {
+			{
+				.addr = i2c->addr,
+				.flags = 0,
+				.len = 1,
+				.buf = tx_buf,
+			},
+			{
+				.addr = i2c->addr,
+				.flags = I2C_M_RD,
+				.len = 1,
+				.buf = rx_buf,
+			},
+		};
 
-	// Проверка статуса
-	if (rx_buf[0] == 0xFD)
-		return -EIO;
-	if (rx_buf[0] == 0xFE)
-		return -EBUSY;
+		ret = i2c_transfer(i2c->adapter, msgs, 2);
+		if (ret < 0)
+			return ret;
 
-	// Проверка суммы данных
-	u8 calc_checksum = 0;
-	for (size_t i = 0; i < val_size; i++)
-		calc_checksum ^= rx_buf[1 + i];
-	if (calc_checksum != rx_buf[1 + val_size])
-		return -EIO;
+		memcpy(value, rx_buf, 1);
+	} else {
+		// control + address + checksum + status + data + checksum
+		u8 tx_buf[3];
+		u8 rx_buf[1 + MAX_DATA_LEN + 1];
+		u8 crc = 0;
 
-	memcpy(val, rx_buf + 1, val_size);
+		tx_buf[0] = INSTRUCTION_READ_DATA | (val_size & 0x1F);
+		tx_buf[1] = reg;
+		tx_buf[2] = tx_buf[0] ^ tx_buf[1];
+
+		struct i2c_msg msgs[2] = {
+			{
+				.addr = i2c->addr,
+				.flags = 0,
+				.len = 3,
+				.buf = tx_buf,
+			},
+			{
+				.addr = i2c->addr,
+				.flags = I2C_M_RD,
+				.len = 1 + val_size + 1,
+				.buf = rx_buf,
+			},
+		};
+
+		ret = i2c_transfer(i2c->adapter, msgs, 2);
+		if (ret < 0)
+			return ret;
+
+		if (rx_buf[0] != tx_buf[1] || rx_buf[0] == 0xFD)
+			return -EIO;
+		if (rx_buf[0] == 0xFE)
+			return -EBUSY;
+
+		for (u8 i = 0; i < val_size; i++)
+			crc ^= rx_buf[1 + i];
+
+		if (crc != rx_buf[1 + val_size])
+			return -EIO;
+
+		memcpy(value, rx_buf + 1, val_size);
+	}
+
 	return 0;
 }
 
 static int ht45b33x5_i2c_write(void *context, const void *data, size_t count)
 {
 	struct i2c_client *i2c = context;
-	const u8 *buf = data;
-	u8 tx_buf[3 + 31 + 1];
+	const u8 *data_buf = data;
+	const u8 reg = data_buf[0];
+	size_t data_len = count - 1;
+	u8 crc = 0;
 	int ret;
 
-	u8 control = buf[0];
-	u8 address = buf[1];
-	size_t val_size = count - 2;
-	u8 control_checksum = control ^ address;
-	u8 data_checksum = 0;
-	for (size_t i = 0; i < val_size; i++)
-		data_checksum ^= buf[2 + i];
+	if (data_len < 1 || data_len > MAX_DATA_LEN)
+		return -EINVAL;
 
-	tx_buf[0] = control;
-	tx_buf[1] = address;
-	tx_buf[2] = control_checksum;
-	memcpy(tx_buf + 3, buf + 2, val_size);
-	tx_buf[3 + val_size] = data_checksum;
+	if (reg == INSTRUCTION_WAKE_UP || reg == INSTRUCTION_RESET) {
+		u8 tx_buf[1] = { ((reg << 4) & 0xF0) };
 
-	struct i2c_msg msg = {
-		.addr = i2c->addr,
-		.flags = 0,
-		.len = 3 + val_size + 1,
-		.buf = tx_buf,
-	};
+		struct i2c_msg msg = {
+			.addr = i2c->addr,
+			.flags = 0,
+			.buf = tx_buf,
+			.len = 1,
+		};
 
-	ret = i2c_transfer(i2c->adapter, &msg, 1);
+		ret = i2c_transfer(i2c->adapter, &msg, 1);
+	} else {
+		// control + address + checksum + data + checksum
+		u8 tx_buf[3 + MAX_DATA_LEN + 1];
+
+		tx_buf[0] = INSTRUCTION_WRITE_DATA | (data_len & 0x1F);
+		tx_buf[1] = reg;
+		tx_buf[2] = tx_buf[0] ^ tx_buf[1];
+
+		for (u8 i = 0; i < data_len; i++)
+			crc ^= data_buf[1 + i];
+
+		memcpy(tx_buf + 3, data_buf + 1, data_len);
+		tx_buf[3 + data_len] = crc;
+
+		struct i2c_msg msg = {
+			.addr = i2c->addr,
+			.flags = 0,
+			.buf = tx_buf,
+			.len = 3 + data_len + 1,
+		};
+
+		ret = i2c_transfer(i2c->adapter, &msg, 1);
+	}
+
 	return ret < 0 ? ret : 0;
 }
 
@@ -102,6 +154,7 @@ static const struct regmap_bus ht45b33x5_i2c_regmap_bus = {
 static const struct regmap_config ht45b33x5_regmap_config = {
 	.reg_bits = 8,
 	.val_bits = 8,
+	.zero_flag_mask = true,
 };
 
 static int ht45b33x5_probe(struct i2c_client *i2c)
