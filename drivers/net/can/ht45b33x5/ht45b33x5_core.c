@@ -146,6 +146,11 @@ static void ht45b33x5_hw_rx_frame(struct device *dev, struct can_frame *cf)
 	dlc = raw[4] & 0x0F;
 	cf->len = dlc > 8 ? 8 : dlc;
 
+	if (raw[5] & IF2MCTRH_MSG2LST) {
+		priv->net->stats.rx_dropped++;
+		netdev_warn(priv->net, "Message lost due to FIFO overflow\n");
+	}
+
 	if (!(cf->can_id & CAN_RTR_FLAG))
 		memcpy(cf->data, &raw[6], cf->len);
 }
