@@ -121,7 +121,7 @@ static void ht45b33x5_hw_tx(struct device *dev, const struct can_frame *frame)
 		     IF1CMSKL_TD1DIR | IF1CMSKL_ARB1 | IF1CMSKL_CTRL1 |
 			     IF1CMSKL_DATA1A | IF1CMSKL_DATA1B);
 
-	regmap_write(priv->map, IF1CREQL, 0x01);
+	regmap_write(priv->map, IF1CREQL, 0x20);
 }
 
 static void ht45b33x5_hw_rx_frame(struct device *dev, struct can_frame *cf)
@@ -319,14 +319,15 @@ static int ht45b33x5_set_unused_msg(struct net_device *net)
 {
 	struct ht45b33x5_priv *priv = netdev_priv(net);
 	u32 reg;
+	u8 n;
 
-	for (u8 n = 1; n <= MSGOBJ_NUMBER; n++) {
+	for (n = 1; n <= MSGOBJ_NUMBER; n++) {
 		regmap_write(priv->map, IF1ARB2H, 0x00);
 		regmap_write(priv->map, IF1CREQL, n);
 
 		reg = 0;
 		regmap_read_poll_timeout(priv->map, IF1CREQH, reg,
-					 reg != IF1CREQH_BUSY1,
+					 !(reg & IF1CREQH_BUSY1),
 					 OST_DELAY_MS * 1000, USEC_PER_SEC);
 	}
 	return 0;
@@ -337,12 +338,13 @@ static int ht45b33x5_setup_rx_fifo(struct net_device *net)
 	struct ht45b33x5_priv *priv = netdev_priv(net);
 	u8 buf[10] = { 0 };
 	u32 reg;
+	u8 n;
 
 	buf[3] = IF2MSK2H_MDIR2;
 	buf[7] = IF2ARB2H_MSG2VA;
 	buf[9] = IF2MCTRH_RX2IEN | IF2MCTRH_UMASK2;
 
-	for (u8 n = 1; n <= MSGOBJ_NUMBER - TX_ECHO_SKB_MAX; n++) {
+	for (n = 1; n <= MSGOBJ_NUMBER - TX_ECHO_SKB_MAX; n++) {
 		if (n == MSGOBJ_NUMBER - TX_ECHO_SKB_MAX)
 			buf[8] = IF2MCTRL_EOB2;
 
@@ -352,7 +354,7 @@ static int ht45b33x5_setup_rx_fifo(struct net_device *net)
 			     IF2CMSKL_TD2DIR | IF2CMSKL_MASK2 | IF2CMSKL_ARB2 |
 				     IF2CMSKL_CTRL2 | IF2CMSKL_CINTPND2);
 
-		regmap_write(priv->map, IF2CREQL, n + TX_ECHO_SKB_MAX);
+		regmap_write(priv->map, IF2CREQL, n);
 
 		reg = 0;
 		regmap_read_poll_timeout(priv->map, IF2CREQH, reg,
@@ -538,8 +540,8 @@ static irqreturn_t ht45b33x5_can_ist(int irq, void *dev_id)
 	mutex_lock(&priv->lock);
 
 	regmap_bulk_read(priv->map, INTPND1L, ip, sizeof(ip));
-	rx_pending = (ip[0] & 0xFE) | (ip[1] << 8) | (ip[2] << 16) |
-		     (ip[3] << 24);
+	rx_pending = ip[0] | (ip[1] << 8) | (ip[2] << 16) |
+		     ((ip[3] & 0x7F) << 24);
 
 	while (!priv->force_quit) {
 		while (rx_pending) {
@@ -626,9 +628,9 @@ static irqreturn_t ht45b33x5_can_ist(int irq, void *dev_id)
 			}
 		}
 
-		if (ip[0] & 0x01) {
+		if (ip[3] & 0x80) {
 			regmap_write(priv->map, IF1CMSKL, IF1CMSKL_CINTPND1);
-			regmap_write(priv->map, IF1CREQL, 0x01);
+			regmap_write(priv->map, IF1CREQL, 0x20);
 
 			if (priv->tx_busy) {
 				net->stats.tx_packets++;
@@ -640,10 +642,10 @@ static irqreturn_t ht45b33x5_can_ist(int irq, void *dev_id)
 		}
 
 		regmap_bulk_read(priv->map, INTPND1L, ip, sizeof(ip));
-		rx_pending = (ip[0] & 0xFE) | (ip[1] << 8) | (ip[2] << 16) |
-			     (ip[3] << 24);
+		rx_pending = ip[0] | (ip[1] << 8) | (ip[2] << 16) |
+			     ((ip[3] & 0x7F) << 24);
 
-		if (!(ip[0] & 0x01) && !rx_pending)
+		if (!(ip[3] & 0x80) && !rx_pending)
 			break;
 	}
 
