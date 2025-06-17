@@ -18,8 +18,10 @@ static int ht45b33x5_spi_read(void *context, const void *reg_buf,
 	struct spi_device *spi = context;
 	const u8 *buf = reg_buf;
 	const u8 reg = buf[0];
+	struct spi_transfer tr;
 	u8 *value = val_buf;
 	int ret;
+	u8 i;
 
 	if (val_size < 1 || val_size > MAX_DATA_LEN)
 		return -EINVAL;
@@ -28,11 +30,9 @@ static int ht45b33x5_spi_read(void *context, const void *reg_buf,
 		u8 tx_buf[2] = { ((reg << 4) & 0xF0), 0x00 };
 		u8 rx_buf[2] = { 0x00, 0x00 };
 
-		struct spi_transfer tr = {
-			.tx_buf = tx_buf,
-			.rx_buf = rx_buf,
-			.len = 2,
-		};
+		tr.tx_buf = tx_buf;
+		tr.rx_buf = rx_buf;
+		tr.len = 2;
 
 		ret = spi_sync_transfer(spi, &tr, 1);
 		if (ret < 0)
@@ -50,11 +50,9 @@ static int ht45b33x5_spi_read(void *context, const void *reg_buf,
 		tx_buf[2] = tx_buf[0] ^ tx_buf[1];
 		memset(tx_buf + 3, 0, 1 + val_size + 1);
 
-		struct spi_transfer tr = {
-			.tx_buf = tx_buf,
-			.rx_buf = rx_buf,
-			.len = 3 + 1 + val_size + 1,
-		};
+		tr.tx_buf = tx_buf;
+		tr.rx_buf = rx_buf;
+		tr.len = 3 + 1 + val_size + 1;
 
 		ret = spi_sync_transfer(spi, &tr, 1);
 		if (ret < 0)
@@ -65,7 +63,7 @@ static int ht45b33x5_spi_read(void *context, const void *reg_buf,
 		if (rx_buf[3] == 0xFE)
 			return -EBUSY;
 
-		for (u8 i = 0; i < val_size; i++)
+		for (i = 0; i < val_size; i++)
 			crc ^= rx_buf[4 + i];
 
 		if (crc != rx_buf[4 + val_size])
@@ -83,8 +81,10 @@ static int ht45b33x5_spi_write(void *context, const void *data, size_t count)
 	const u8 *data_buf = data;
 	const u8 reg = data_buf[0];
 	size_t data_len = count - 1;
+	struct spi_transfer tr;
 	u8 crc = 0;
 	int ret;
+	u8 i;
 
 	if (data_len < 1 || data_len > MAX_DATA_LEN)
 		return -EINVAL;
@@ -92,10 +92,8 @@ static int ht45b33x5_spi_write(void *context, const void *data, size_t count)
 	if (reg == INSTRUCTION_WAKE_UP || reg == INSTRUCTION_RESET) {
 		u8 tx_buf[1] = { ((reg << 4) & 0xF0) };
 
-		struct spi_transfer tr = {
-			.tx_buf = tx_buf,
-			.len = 1,
-		};
+		tr.tx_buf = tx_buf;
+		tr.len = 1;
 
 		ret = spi_sync_transfer(spi, &tr, 1);
 	} else {
@@ -106,16 +104,14 @@ static int ht45b33x5_spi_write(void *context, const void *data, size_t count)
 		tx_buf[1] = reg;
 		tx_buf[2] = tx_buf[0] ^ tx_buf[1];
 
-		for (u8 i = 0; i < data_len; i++)
+		for (i = 0; i < data_len; i++)
 			crc ^= data_buf[1 + i];
 
 		memcpy(tx_buf + 3, data_buf + 1, data_len);
 		tx_buf[3 + data_len] = crc;
 
-		struct spi_transfer tr = {
-			.tx_buf = tx_buf,
-			.len = 3 + data_len + 1,
-		};
+		tr.tx_buf = tx_buf;
+		tr.len = 3 + data_len + 1;
 
 		ret = spi_sync_transfer(spi, &tr, 1);
 	}
