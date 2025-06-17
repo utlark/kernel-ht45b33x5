@@ -43,6 +43,26 @@
 #define 	BTRH_TSEG2_SHIFT 	4
 #define 	BTRH_TSEG1_SHIFT 	0
 
+#define INTRL		0x08
+#define 	INTRL_INTID0		(1 << 0)
+#define 	INTRL_INTID1		(1 << 1)
+#define 	INTRL_INTID2		(1 << 2)
+#define 	INTRL_INTID3		(1 << 3)
+#define 	INTRL_INTID4		(1 << 4)
+#define 	INTRL_INTID5		(1 << 5)
+#define 	INTRL_INTID6		(1 << 6)
+#define 	INTRL_INTID7		(1 << 7)
+
+#define INTRH		0x09
+#define 	INTRH_INTID8		(1 << 0)
+#define 	INTRH_INTID9		(1 << 1)
+#define 	INTRH_INTID10		(1 << 2)
+#define 	INTRH_INTID11		(1 << 3)
+#define 	INTRH_INTID12		(1 << 4)
+#define 	INTRH_INTID13		(1 << 5)
+#define 	INTRH_INTID14		(1 << 6)
+#define 	INTRH_INTID15		(1 << 7)
+
 #define TESTRL		0x0A
 #define 	TESTRL_BASIC		(1 << 2)
 #define 	TESTRL_SILENT		(1 << 3)

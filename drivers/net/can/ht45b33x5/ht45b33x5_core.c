@@ -534,8 +534,8 @@ static irqreturn_t ht45b33x5_can_ist(int irq, void *dev_id)
 	struct net_device *net = priv->net;
 
 	enum can_state new_state;
-	u32 rx_pending, stat, lec;
-	u8 ip[4], err[2];
+	u32 rx_pending, lec;
+	u8 ip[4], stat_err[4];
 
 	mutex_lock(&priv->lock);
 
@@ -549,17 +549,15 @@ static irqreturn_t ht45b33x5_can_ist(int irq, void *dev_id)
 			rx_pending &= rx_pending - 1;
 		}
 
-		regmap_read(priv->map, STATRL, &stat);
-		lec = stat & (STATRL_LEC0 | STATRL_LEC1 | STATRL_LEC2);
+		regmap_bulk_read(priv->map, STATRL, stat_err, sizeof(stat_err));
+		lec = stat_err[0] & (STATRL_LEC0 | STATRL_LEC1 | STATRL_LEC2);
+		stat_err[3] &= 0x7F;
 
-		regmap_bulk_read(priv->map, ERRCNTL, err, sizeof(err));
-		err[1] &= 0x7F;
-
-		if (stat & STATRL_BOFF)
+		if (stat_err[0] & STATRL_BOFF)
 			new_state = CAN_STATE_BUS_OFF;
-		else if (stat & STATRL_EWARN)
+		else if (stat_err[0] & STATRL_EWARN)
 			new_state = CAN_STATE_ERROR_WARNING;
-		else if (stat & STATRL_EPASS)
+		else if (stat_err[0] & STATRL_EPASS)
 			new_state = CAN_STATE_ERROR_PASSIVE;
 		else
 			new_state = CAN_STATE_ERROR_ACTIVE;
@@ -568,15 +566,17 @@ static irqreturn_t ht45b33x5_can_ist(int irq, void *dev_id)
 			struct sk_buff *skb;
 			struct can_frame *cf;
 
-			enum can_state txs = err[0] >= err[1] ? new_state : 0;
-			enum can_state rxs = err[0] <= err[1] ? new_state : 0;
+			enum can_state txs =
+				stat_err[2] >= stat_err[3] ? new_state : 0;
+			enum can_state rxs =
+				stat_err[2] <= stat_err[3] ? new_state : 0;
 
 			skb = alloc_can_err_skb(net, &cf);
 			if (skb) {
 				can_change_state(net, cf, txs, rxs);
 				cf->can_id |= CAN_ERR_CNT;
-				cf->data[6] = err[0]; /* TEC */
-				cf->data[7] = err[1]; /* REC */
+				cf->data[6] = stat_err[2]; /* TEC */
+				cf->data[7] = stat_err[3]; /* REC */
 				netif_rx(skb);
 			}
 
@@ -622,8 +622,8 @@ static irqreturn_t ht45b33x5_can_ist(int irq, void *dev_id)
 					break;
 				}
 				netdev_dbg(priv->net, "Bus Error\n");
-				cf->data[6] = err[0];
-				cf->data[7] = err[1];
+				cf->data[6] = stat_err[2];
+				cf->data[7] = stat_err[3];
 				netif_rx(skb);
 			}
 		}
