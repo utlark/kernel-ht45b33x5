@@ -164,8 +164,8 @@ static void ht45b33x5_hw_rx(struct device *dev, u8 obj)
 
 	regmap_write(priv->map, IF2CMSKL,
 		     IF2CMSKL_MASK2 | IF2CMSKL_ARB2 | IF2CMSKL_CTRL2 |
-			     IF2CMSKL_TQ2DTA | IF2CMSKL_DATA2A |
-			     IF2CMSKL_DATA2B | IF2CMSKL_CINTPND2);
+			     IF2CMSKL_CINTPND2 | IF2CMSKL_TQ2DTA |
+			     IF2CMSKL_DATA2A | IF2CMSKL_DATA2B);
 
 	regmap_write(priv->map, IF2CREQL, obj);
 
@@ -534,8 +534,9 @@ static irqreturn_t ht45b33x5_can_ist(int irq, void *dev_id)
 	struct net_device *net = priv->net;
 
 	enum can_state new_state;
-	u32 rx_pending, lec;
+	u32 rx_pending, intr_msk, intr_bit, lec;
 	u8 ip[4], stat_err[4];
+	u8 last_intr = 31;
 
 	mutex_lock(&priv->lock);
 
@@ -545,8 +546,14 @@ static irqreturn_t ht45b33x5_can_ist(int irq, void *dev_id)
 
 	while (!priv->force_quit) {
 		while (rx_pending) {
-			ht45b33x5_hw_rx(priv->dev, __ffs(rx_pending) + 1);
-			rx_pending &= rx_pending - 1;
+			intr_msk = rx_pending & ~GENMASK(last_intr, 0);
+			intr_bit = intr_msk ? __ffs(intr_msk) :
+					      __ffs(rx_pending);
+
+			ht45b33x5_hw_rx(priv->dev, intr_bit + 1);
+
+			last_intr = intr_bit;
+			rx_pending &= ~BIT(intr_bit);
 		}
 
 		regmap_bulk_read(priv->map, STATRL, stat_err, sizeof(stat_err));
