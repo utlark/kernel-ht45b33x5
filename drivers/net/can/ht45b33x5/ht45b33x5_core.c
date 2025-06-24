@@ -570,24 +570,20 @@ static irqreturn_t ht45b33x5_can_ist(int irq, void *dev_id)
 			new_state = CAN_STATE_ERROR_ACTIVE;
 
 		if (new_state != priv->can.state) {
-			struct sk_buff *skb = alloc_can_err_skb(net, NULL);
+			struct sk_buff *skb;
+			struct can_frame *cf;
 
+			enum can_state txs =
+				stat_err[2] >= stat_err[3] ? new_state : 0;
+			enum can_state rxs =
+				stat_err[2] <= stat_err[3] ? new_state : 0;
+
+			skb = alloc_can_err_skb(net, &cf);
 			if (skb) {
-				struct can_frame *cf =
-					(struct can_frame *)skb->data;
-				enum can_state txs =
-					(stat_err[2] >= stat_err[3]) ?
-						new_state :
-						0;
-				enum can_state rxs =
-					(stat_err[2] <= stat_err[3]) ?
-						new_state :
-						0;
-
 				can_change_state(net, cf, txs, rxs);
 				cf->can_id |= CAN_ERR_CNT;
-				cf->data[6] = stat_err[2]; // TEC
-				cf->data[7] = stat_err[3]; // REC
+				cf->data[6] = stat_err[2]; /* TEC */
+				cf->data[7] = stat_err[3]; /* REC */
 				netif_rx(skb);
 			}
 
@@ -600,15 +596,13 @@ static irqreturn_t ht45b33x5_can_ist(int irq, void *dev_id)
 
 		if (lec && lec != 0x07 &&
 		    (priv->can.ctrlmode & CAN_CTRLMODE_BERR_REPORTING)) {
-			struct sk_buff *skb = alloc_can_err_skb(net, NULL);
+			struct sk_buff *skb;
+			struct can_frame *cf;
 
+			skb = alloc_can_err_skb(net, &cf);
 			if (skb) {
-				struct can_frame *cf =
-					(struct can_frame *)skb->data;
-
 				priv->can.can_stats.bus_error++;
 				cf->can_id |= CAN_ERR_PROT | CAN_ERR_BUSERROR;
-
 				switch (lec) {
 				case 0x01:
 					cf->data[2] |= CAN_ERR_PROT_STUFF;
@@ -631,11 +625,12 @@ static irqreturn_t ht45b33x5_can_ist(int irq, void *dev_id)
 					cf->data[3] |= CAN_ERR_PROT_LOC_CRC_SEQ;
 					net->stats.rx_errors++;
 					break;
+				default:
+					break;
 				}
-
-				cf->data[6] = stat_err[2]; // TEC
-				cf->data[7] = stat_err[3]; // REC
-				netdev_dbg(net, "Bus Error\n");
+				netdev_dbg(priv->net, "Bus Error\n");
+				cf->data[6] = stat_err[2];
+				cf->data[7] = stat_err[3];
 				netif_rx(skb);
 			}
 		}
